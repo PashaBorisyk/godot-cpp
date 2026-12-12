@@ -305,8 +305,9 @@ private:
 		if constexpr (!std::is_abstract_v<T>) {
 #ifdef HOT_RELOAD_ENABLED
 			Wrapped::_get_construct_info().recreate_owner = obj;
-			T *new_instance = (T *)memalloc(sizeof(T));
-			memnew_placement(new_instance, T);
+			Wrapped::_set_construct_info<T>();
+			T *new_instance = new (memalloc(sizeof(T))) T;
+			new_instance->_postinitialize();
 			return new_instance;
 #else
 			return nullptr;
@@ -619,7 +620,7 @@ public:
 #define BIND_VIRTUAL_METHOD(m_class, m_method, m_hash) \
 	{ \
 		auto _call##m_method = [](GDExtensionObjectPtr p_instance, const GDExtensionConstTypePtr *p_args, GDExtensionTypePtr p_ret) -> void { \
-			call_with_ptr_args(reinterpret_cast<m_class *>(p_instance), &m_class::m_method, p_args, p_ret); \
+			call_with_ptr_args<m_class>(reinterpret_cast<m_class *>(p_instance), &m_class::m_method, p_args, p_ret); \
 		}; \
 		::godot::ClassDB::bind_virtual_method(m_class::get_class_static(), #m_method, _call##m_method, m_hash); \
 	}

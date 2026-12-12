@@ -114,6 +114,11 @@ struct [[nodiscard]] Color {
 	 * - `p_alpha` — Opacity. Zero is transparent and one is opaque.
 	 */
 	void set_hsv(float p_h, float p_s, float p_v, float p_alpha = 1.0f);
+	float get_ok_hsl_h() const;
+	float get_ok_hsl_s() const;
+	float get_ok_hsl_l() const;
+	void set_ok_hsl(float p_h, float p_s, float p_l, float p_alpha = 1.0f);
+	void set_ok_hsv(float p_h, float p_s, float p_v, float p_alpha = 1.0f);
 
 	/**
 	 * Returns a writable reference to the selected color channel.
@@ -487,6 +492,28 @@ struct [[nodiscard]] Color {
 	 *
 	 * - `p_rgbe` — Packed RGB value with a 5-bit shared exponent above the three 9-bit channel fields.
 	 */
+	/**
+	 * Returns the color in OKHSL space from its lightness, chroma, and hue channels.
+	 *
+	 * **Used for** selecting perceptual colors with predictable lightness.
+	 *
+	 * - `p_h` — Hue in turns.
+	 * - `p_s` — Chroma normalized to the OKHSL range.
+	 * - `p_l` — Perceptual lightness from zero to one.
+	 * - `p_alpha` — Opacity from zero to one.
+	 */
+	static Color from_ok_hsl(float p_h, float p_s, float p_l, float p_alpha = 1.0f);
+	/**
+	 * Returns the color in OKHSV space from its value, chroma, and hue channels.
+	 *
+	 * **Used for** selecting perceptual colors with a value-based lightness control.
+	 *
+	 * - `p_h` — Hue in turns.
+	 * - `p_s` — Chroma normalized to the OKHSV range.
+	 * - `p_l` — Perceptual value from zero to one.
+	 * - `p_alpha` — Opacity from zero to one.
+	 */
+	static Color from_ok_hsv(float p_h, float p_s, float p_l, float p_alpha = 1.0f);
 	static Color from_rgbe9995(uint32_t p_rgbe);
 	/**
 	 * Converts the supplied integer channels to floats by dividing each by 255. Does not clamp the input.
@@ -569,6 +596,9 @@ struct [[nodiscard]] Color {
 	 * - `p_v` — Value of the brightest RGB component.
 	 */
 	_FORCE_INLINE_ void set_v(float p_v) { set_hsv(get_h(), get_s(), p_v, a); }
+	_FORCE_INLINE_ void set_ok_hsl_h(float p_h) { set_ok_hsl(p_h, get_ok_hsl_s(), get_ok_hsl_l(), a); }
+	_FORCE_INLINE_ void set_ok_hsl_s(float p_s) { set_ok_hsl(get_ok_hsl_h(), p_s, get_ok_hsl_l(), a); }
+	_FORCE_INLINE_ void set_ok_hsl_l(float p_l) { set_ok_hsl(get_ok_hsl_h(), get_ok_hsl_s(), p_l, a); }
 
 	/**
 	 * Creates opaque black, with RGB zero and alpha one.

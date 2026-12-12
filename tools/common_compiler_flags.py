@@ -25,6 +25,18 @@ def exists(env):
     return True
 
 
+def configure_gcc_ar(env, prefix=""):
+    if env.Detect(prefix + "gcc-ar"):
+        env["AR"] = prefix + "gcc-ar"
+        env["RANLIB"] = prefix + "gcc-ranlib"
+        return
+
+    if env["lto"] != "none":
+        print("WARNING: Couldn't find `{0}gcc-ar`; falling back to `{0}ar`. LTO builds might fail.".format(prefix))
+    env["AR"] = prefix + "ar"
+    env["RANLIB"] = prefix + "ranlib"
+
+
 def generate(env):
     assert env["lto"] in ["thin", "full", "none"], "Unrecognized lto: {}".format(env["lto"])
     if env["lto"] != "none":
@@ -49,6 +61,9 @@ def generate(env):
         env.Append(CXXFLAGS=["/EHsc"])
 
     if not env.get("is_msvc", False):
+        if not env["use_mingw"]:
+            env.Append(CCFLAGS=["-ffunction-sections", "-fdata-sections"])
+
         if env["symbols_visibility"] == "visible":
             env.Append(CCFLAGS=["-fvisibility=default"])
             env.Append(LINKFLAGS=["-fvisibility=default"])
@@ -108,7 +123,7 @@ def generate(env):
         else:
             if using_clang(env) and not is_vanilla_clang(env) and not env["use_mingw"]:
                 # Apple Clang, its linker doesn't like -s.
-                env.Append(LINKFLAGS=["-Wl,-S", "-Wl,-x", "-Wl,-dead_strip"])
+                env.Append(LINKFLAGS=["-Wl,-S", "-Wl,-x"])
             else:
                 env.Append(LINKFLAGS=["-s"])
 

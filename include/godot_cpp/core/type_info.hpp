@@ -30,6 +30,7 @@
 
 #pragma once
 
+#include <godot_cpp/core/bit_field.hpp>
 #include <godot_cpp/core/method_ptrcall.hpp>
 #include <godot_cpp/core/object.hpp>
 #include <godot_cpp/variant/typed_array.hpp>
@@ -378,43 +379,6 @@ inline StringName _gde_constant_get_enum_name(T param, StringName p_constant) {
 	}
 	return GetTypeInfo<T>::get_class_info().class_name;
 }
-
-/**
- * Holds the flags for an enum in a 64-bit integer mask.
- */
-template <typename T>
-class BitField {
-	/**
-	 * Stores the bits representing the currently selected flags.
-	 */
-	int64_t value = 0;
-
-public:
-	/**
-	 * Sets every bit included in the supplied flag mask.
-	 */
-	_FORCE_INLINE_ void set_flag(T p_flag) { value |= p_flag; }
-	/**
-	 * Returns whether any bit in the supplied mask is set.
-	 */
-	_FORCE_INLINE_ bool has_flag(T p_flag) const { return value & p_flag; }
-	/**
-	 * Clears every bit included in the supplied flag mask.
-	 */
-	_FORCE_INLINE_ void clear_flag(T p_flag) { value &= ~p_flag; }
-	/**
-	 * Initializes the flags from a raw integer mask.
-	 */
-	_FORCE_INLINE_ BitField(int64_t p_value) { value = p_value; }
-	/**
-	 * Returns the stored flags as a signed 64-bit integer.
-	 */
-	_FORCE_INLINE_ operator int64_t() const { return value; }
-	/**
-	 * Converts the flags to an integer variant.
-	 */
-	_FORCE_INLINE_ operator Variant() const { return value; }
-};
 
 /**
  * Defines integer variant metadata for a flag enum and its `godot::BitField` wrapper and marks the property as a class bitfield.

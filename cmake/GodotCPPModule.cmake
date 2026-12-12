@@ -127,6 +127,7 @@ function(
                 ${godot-cpp_SOURCE_DIR}/header_documentation.py
                 ${godot-cpp_SOURCE_DIR}/make_interface_header.py
                 ${HEADER_DOCUMENTATION_INPUTS}
+                ${BINDING_HOOK_FILE}
         COMMENT "Generating bindings"
     )
     add_custom_target(generate_bindings DEPENDS ${GENERATED_FILES_LIST})

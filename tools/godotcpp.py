@@ -178,9 +178,9 @@ def scons_generate_bindings(target, source, env):
     return None
 
 
-supported_api_versions = ["4.3", "4.4", "4.5", "4.6", "4.7"]
+supported_api_versions = ["4.3", "4.4", "4.5", "4.6", "4.7", "4.8"]
 
-platforms = ["linux", "macos", "windows", "android", "ios", "web"]
+platforms = ["linux", "macos", "windows", "android", "ios", "visionos", "web"]
 
 # CPU architecture options.
 architecture_array = [
@@ -394,6 +394,7 @@ def options(opts, env):
         )
     )
     opts.Add(BoolVariable("debug_symbols", "Build with debugging symbols", True))
+    opts.Add(BoolVariable("production", "Set defaults to build godot-cpp for use in production", False))
     opts.Add(BoolVariable("deprecated", "Enable compatibility code for deprecated and removed features", True))
     opts.Add(BoolVariable("dev_build", "Developer build with dev-only debugging code (DEV_ENABLED)", False))
     opts.Add(BoolVariable("verbose", "Enable verbose output for the compilation", False))
@@ -428,12 +429,12 @@ def generate(env):
 
     # Process CPU architecture argument.
     if env["arch"] == "":
-        # No architecture specified. Default to arm64 if building for Android,
+        # No architecture specified. Default to arm64 if building for Android or visionOS,
         # universal if building for macOS or iOS, wasm32 if building for web,
         # otherwise default to the host architecture.
         if env["platform"] in ["macos", "ios"]:
             env["arch"] = "universal"
-        elif env["platform"] == "android":
+        elif env["platform"] in ["android", "visionos"]:
             env["arch"] = "arm64"
         elif env["platform"] == "web":
             env["arch"] = "wasm32"
@@ -467,6 +468,13 @@ def generate(env):
 
     env["optimize"] = ARGUMENTS.get("optimize", opt_level)
     env["debug_symbols"] = get_cmdline_bool("debug_symbols", env.dev_build)
+
+    if env["production"]:
+        if "use_static_cpp" in env:
+            env["use_static_cpp"] = get_cmdline_bool("use_static_cpp", True)
+        env["debug_symbols"] = get_cmdline_bool("debug_symbols", False)
+        # LTO "auto" means we handle the preferred option in each platform tool.
+        env["lto"] = ARGUMENTS.get("lto", "auto")
 
     tool = Tool(env["platform"], toolpath=get_platform_tools_paths(env))
 
@@ -520,7 +528,7 @@ def generate(env):
     if env["precision"] == "double":
         suffix += ".double"
     suffix += "." + env["arch"]
-    if env["ios_simulator"]:
+    if env["ios_simulator"] or env["visionos_simulator"]:
         suffix += ".simulator"
     if not env["threads"]:
         suffix += ".nothreads"
@@ -575,19 +583,21 @@ def _godot_cpp(env):
         api_file = _get_api_file(extension_dir, env.get("api_version", None), "gdextension_dir" in env)
     api_file = normalize_path(api_file, env)
 
-    bindings = env.GodotCPPBindings(
-        env.Dir("."),
-        [
-            api_file,
-            os.path.join(extension_dir, "gdextension_interface.json"),
-            "binding_generator.py",
-            "header_documentation.py",
-            "make_interface_header.py",
-            *(str(path) for path in sorted(HEADER_DOCUMENTATION_DIR.glob("*/*.json"))),
-            *(str(path) for path in sorted(HEADER_DOCUMENTATION_DIR.glob("*/*.xml"))),
-            *(str(path) for path in sorted(HEADER_DOCUMENTATION_DIR.glob("*/*.zip"))),
-        ],
-    )
+    binding_sources = [
+        api_file,
+        os.path.join(extension_dir, "gdextension_interface.json"),
+        "binding_generator.py",
+        "header_documentation.py",
+        "make_interface_header.py",
+        *(str(path) for path in sorted(HEADER_DOCUMENTATION_DIR.glob("*/*.json"))),
+        *(str(path) for path in sorted(HEADER_DOCUMENTATION_DIR.glob("*/*.xml"))),
+        *(str(path) for path in sorted(HEADER_DOCUMENTATION_DIR.glob("*/*.zip"))),
+    ]
+    binding_hooks = env.get("binding_hooks", None)
+    if binding_hooks:
+        binding_sources.append(normalize_path(binding_hooks, env))
+
+    bindings = env.GodotCPPBindings(env.Dir("."), binding_sources)
     # Forces bindings regeneration.
     if env["generate_bindings"]:
         env.AlwaysBuild(bindings)

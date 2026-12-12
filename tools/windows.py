@@ -1,6 +1,7 @@
 import os
 import sys
 
+import ar_tempfile
 import common_compiler_flags
 import my_spawn
 from SCons.Tool import mingw, msvc
@@ -88,6 +89,8 @@ def exists(env):
 
 
 def generate(env):
+    gcc_tool_prefix = None
+
     if not env["use_mingw"] and msvc.exists(env):
         if env["arch"] == "x86_64":
             env["TARGET_ARCH"] = "amd64"
@@ -132,6 +135,7 @@ def generate(env):
 
     elif (sys.platform == "win32" or sys.platform == "msys") and not env["mingw_prefix"]:
         env["use_mingw"] = True
+        gcc_tool_prefix = ""
         mingw.generate(env)
         # Don't want lib prefixes
         env["IMPLIBPREFIX"] = ""
@@ -140,7 +144,7 @@ def generate(env):
         env["SHLIBSUFFIX"] = ".dll"
 
         env.Append(CCFLAGS=["-Wwrite-strings"])
-        env.Append(LINKFLAGS=["-Wl,--no-undefined"])
+        env.Append(LINKFLAGS=["-Wl,--no-undefined", "-Wl,--gc-sections"])
         if env["use_static_cpp"]:
             env.Append(
                 LINKFLAGS=[
@@ -150,8 +154,11 @@ def generate(env):
                 ]
             )
 
-        # Long line hack. Use custom spawn, quick AR append (to avoid files with the same names to override each other).
+        # Long line hack. Use custom spawn to work around the command line length limit.
         my_spawn.configure(env)
+
+        # Configure ARCOM response file in case the command line call to AR is too long.
+        ar_tempfile.configure(env)
 
     else:
         env["use_mingw"] = True
@@ -176,17 +183,16 @@ def generate(env):
             env["RANLIB"] = prefix + "-w64-mingw32-ranlib"
             env["LINK"] = prefix + "-w64-mingw32-clang"
         else:
-            env["CXX"] = prefix + "-w64-mingw32-g++"
-            env["CC"] = prefix + "-w64-mingw32-gcc"
-            env["AR"] = prefix + "-w64-mingw32-gcc-ar"
-            env["RANLIB"] = prefix + "-w64-mingw32-ranlib"
-            env["LINK"] = prefix + "-w64-mingw32-g++"
+            gcc_tool_prefix = prefix + "-w64-mingw32-"
+            env["CXX"] = gcc_tool_prefix + "g++"
+            env["CC"] = gcc_tool_prefix + "gcc"
+            env["LINK"] = gcc_tool_prefix + "g++"
 
         # Want dll suffix
         env["SHLIBSUFFIX"] = ".dll"
 
         env.Append(CCFLAGS=["-Wwrite-strings"])
-        env.Append(LINKFLAGS=["-Wl,--no-undefined"])
+        env.Append(LINKFLAGS=["-Wl,--no-undefined", "-Wl,--gc-sections"])
         if env["use_static_cpp"]:
             env.Append(
                 LINKFLAGS=[
@@ -201,6 +207,9 @@ def generate(env):
         if sys.platform == "win32" or sys.platform == "msys":
             my_spawn.configure(env)
 
+        # Configure ARCOM response file in case the command line call to AR is too long.
+        ar_tempfile.configure(env)
+
     env.Append(CPPDEFINES=["WINDOWS_ENABLED"])
 
     # Refer to https://github.com/godotengine/godot/blob/master/platform/windows/detect.py
@@ -210,5 +219,8 @@ def generate(env):
             env["lto"] = "none"
         else:  # Release
             env["lto"] = "full"
+
+    if gcc_tool_prefix is not None:
+        common_compiler_flags.configure_gcc_ar(env, gcc_tool_prefix)
 
     common_compiler_flags.generate(env)

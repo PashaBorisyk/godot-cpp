@@ -605,6 +605,12 @@ singletons = []
 
 def generate_builtin_bindings(api, output_dir, build_config, hooks=None, reference=None):
     global builtin_classes
+    global native_structures
+
+    for native_struct in api["native_structures"]:
+        if native_struct["name"] == "ObjectID":
+            continue
+        native_structures.append(native_struct["name"])
 
     core_gen_folder = Path(output_dir) / "include" / "godot_cpp" / "core"
     include_gen_folder = Path(output_dir) / "include" / "godot_cpp" / "variant"
@@ -897,6 +903,10 @@ def generate_builtin_class_header(builtin_api, size, used_classes, fully_used_cl
     # We don't get alignment information from the JSON so we have to guess.
     # This logic should be correct for all built-in types as they exist right now.
     alignment = 8 if size >= 8 else 4
+    if class_name == "RID":
+        alignment = "uint64_t"
+    elif is_packed_array(class_name):
+        alignment = "void *"
     declare(
         f"\talignas({alignment}) uint8_t opaque[{snake_class_name}_SIZE] = {{}};",
         "Stores the built-in value in the layout expected by the engine ABI.",
@@ -1441,24 +1451,20 @@ def generate_builtin_class_source(builtin_api, size, used_classes, fully_used_cl
         result.append("\tString::_init_bindings_constructors_destructor();")
     result.append(f"\t{class_name}::_init_bindings_constructors_destructor();")
 
-    result.append("\tStringName _gde_name;")
-
     if "methods" in builtin_api:
         for method in builtin_api["methods"]:
             # TODO: Add error check for hash mismatch.
-            result.append(f'\t_gde_name = StringName("{method["name"]}");')
             result.append(
-                f"\t_method_bindings.method_{method['name']} = ::godot::gdextension_interface::variant_get_ptr_builtin_method({enum_type_name}, _gde_name._native_ptr(), {method['hash']});"
+                f'\t_method_bindings.method_{method["name"]} = ::godot::internal::get_builtin_method({enum_type_name}, "{method["name"]}", {method["hash"]});'
             )
 
     if "members" in builtin_api:
         for member in builtin_api["members"]:
-            result.append(f'\t_gde_name = StringName("{member["name"]}");')
             result.append(
-                f"\t_method_bindings.member_{member['name']}_setter = ::godot::gdextension_interface::variant_get_ptr_setter({enum_type_name}, _gde_name._native_ptr());"
+                f'\t_method_bindings.member_{member["name"]}_setter = ::godot::internal::get_builtin_setter({enum_type_name}, "{member["name"]}");'
             )
             result.append(
-                f"\t_method_bindings.member_{member['name']}_getter = ::godot::gdextension_interface::variant_get_ptr_getter({enum_type_name}, _gde_name._native_ptr());"
+                f'\t_method_bindings.member_{member["name"]}_getter = ::godot::internal::get_builtin_getter({enum_type_name}, "{member["name"]}");'
             )
 
     if "indexing_return_type" in builtin_api:
@@ -1574,10 +1580,13 @@ def generate_builtin_class_source(builtin_api, size, used_classes, fully_used_cl
 
             if "return_type" in method:
                 return_type = method["return_type"]
+                return_type_base = return_type.removeprefix("const ").removesuffix("*")
                 if is_enum(return_type):
                     method_call += f"return ({get_gdextension_type(correct_type(return_type))})::godot::internal::_call_builtin_method_ptr_ret<int64_t>("
                 elif is_pod_type(return_type) or is_variant(return_type):
                     method_call += f"return ::godot::internal::_call_builtin_method_ptr_ret<{get_gdextension_type(correct_type(return_type))}>("
+                elif return_type_base in native_structures:
+                    method_call += f"return ::godot::internal::_call_builtin_method_ptr_ret<{return_type}>("
                 elif is_refcounted(return_type):
                     method_call += f"return Ref<{return_type}>::_gde_internal_constructor(::godot::internal::_call_builtin_method_ptr_ret_obj<{return_type}>("
                     is_ref = True
@@ -1658,6 +1667,10 @@ def generate_builtin_class_source(builtin_api, size, used_classes, fully_used_cl
     # Copy assignment.
     if copy_constructor_index >= 0:
         result.append(f"{class_name} &{class_name}::operator=(const {class_name} &p_other) {{")
+        result.append("\tif (this == &p_other) {")
+        result.append("\t\treturn *this;")
+        result.append("\t}")
+        result.append("")
         if builtin_api["has_destructor"]:
             result.append("\t_method_bindings.destructor(&opaque);")
         (encode, arg_name) = get_encoded_arg(
@@ -1708,11 +1721,11 @@ def generate_engine_classes_bindings(api, output_dir, use_template_get_node, hoo
             class_api["alias_for"] = class_api["name"]
             class_api["name"] = CLASS_ALIASES[class_api["alias_for"]]
         engine_classes[class_api["name"]] = class_api["is_refcounted"]
+
     for native_struct in api["native_structures"]:
         if native_struct["name"] == "ObjectID":
             continue
         engine_classes[native_struct["name"]] = False
-        native_structures.append(native_struct["name"])
 
     for singleton in api["singletons"]:
         # Generate code for the ClassDB singleton under a different name.
@@ -1926,8 +1939,8 @@ def generate_engine_classes_bindings(api, output_dir, use_template_get_node, hoo
 
             for include in includes:
                 result.append(f"#include <{include}>")
-        else:
-            result.append("#include <godot_cpp/core/method_ptrcall.hpp>")
+
+        result.append("#include <godot_cpp/core/method_ptrcall.hpp>")
 
         result.append("")
 
@@ -2011,6 +2024,10 @@ def generate_engine_class_header(
         result.append("#include <godot_cpp/core/class_db.hpp>")
         result.append("")
         result.append("#include <type_traits>")
+        result.append("")
+
+    if class_name == "Object":
+        result.append("#include <godot_cpp/core/bit_field.hpp>")
         result.append("")
 
     if class_name == "ClassDBSingleton":
@@ -2454,7 +2471,7 @@ def generate_engine_class_source(class_api, used_classes, fully_used_classes, us
 
             # Method body.
             result.append(
-                f'\tstatic GDExtensionMethodBindPtr _gde_method_bind = ::godot::gdextension_interface::classdb_get_method_bind({class_name}::get_class_static()._native_ptr(), StringName("{method["name"]}")._native_ptr(), {method["hash"]});'
+                f'\tstatic GDExtensionMethodBindPtr _gde_method_bind = ::godot::internal::get_method_bind({class_name}::get_class_static(), "{method["name"]}", {method["hash"]});'
             )
             method_call = "\t"
             has_return = "return_value" in method and method["return_value"]["type"] != "void"
@@ -2470,6 +2487,7 @@ def generate_engine_class_source(class_api, used_classes, fully_used_classes, us
             if not vararg:
                 if has_return:
                     return_type = method["return_value"]["type"]
+                    return_type_base = return_type.removeprefix("const ").removesuffix("*")
                     meta_type = method["return_value"]["meta"] if "meta" in method["return_value"] else None
                     if is_enum(return_type):
                         if method["is_static"]:
@@ -2487,6 +2505,11 @@ def generate_engine_class_source(class_api, used_classes, fully_used_classes, us
                         else:
                             method_call += f"return Ref<{return_type}>::_gde_internal_constructor(::godot::internal::_call_native_mb_ret_obj<{return_type}>(_gde_method_bind, _owner"
                         is_ref = True
+                    elif return_type_base in native_structures:
+                        if method["is_static"]:
+                            method_call += f"return ::godot::internal::_call_native_mb_ret<{get_gdextension_type(correct_type(return_type, meta_type))}>(_gde_method_bind, nullptr"
+                        else:
+                            method_call += f"return ::godot::internal::_call_native_mb_ret<{get_gdextension_type(correct_type(return_type, meta_type))}>(_gde_method_bind, _owner"
                     else:
                         if method["is_static"]:
                             method_call += f"return ::godot::internal::_call_native_mb_ret_obj<{return_type}>(_gde_method_bind, nullptr"
@@ -2847,7 +2870,7 @@ def generate_utility_functions(api, output_dir, hooks=None, reference=None, docu
         # Function body.
 
         source.append(
-            f'\tstatic GDExtensionPtrUtilityFunction _gde_function = ::godot::gdextension_interface::variant_get_ptr_utility_function(StringName("{function["name"]}")._native_ptr(), {function["hash"]});'
+            f'\tstatic GDExtensionPtrUtilityFunction _gde_function = ::godot::internal::get_utility_function("{function["name"]}", {function["hash"]});'
         )
         has_return = "return_type" in function and function["return_type"] != "void"
         if has_return:
